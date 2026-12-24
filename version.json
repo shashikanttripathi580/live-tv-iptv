@@ -1,0 +1,6 @@
+{
+  "versionCode": 2,
+  "versionName": "1.1",
+  "apkUrl": "https://github.com/shashikanttripathi580/live-tv-iptv/releases/download/v1.1/app-release.apk",
+  "changelog": "Added Referrer/User-Agent stream headers, Auto-skip dead channels, Picture-in-Picture mode, Brightness & Volume swipe gestures, Quality selector, Recently Watched row, Live TV icon, and online OTA auto-updater."
+}
