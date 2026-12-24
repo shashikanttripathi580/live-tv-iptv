@@ -19,7 +19,7 @@ object M3uParser {
                         id = id ?: url.hashCode().toString(),
                         name = name,
                         logoUrl = logo,
-                        group = group,
+                        group = normalizeCategory(group),
                         streamUrl = url,
                         httpReferrer = referrer,
                         httpUserAgent = userAgent
@@ -180,5 +180,22 @@ object M3uParser {
             }
         }
         return -1
+    }
+
+    /**
+     * Maps 30+ raw iptv-org group-title values into clean OTT categories.
+     */
+    fun normalizeCategory(raw: String): String {
+        return when (raw.trim().lowercase()) {
+            "news", "business", "weather" -> "News"
+            "movies", "classic" -> "Movies"
+            "entertainment", "series", "comedy", "family" -> "Entertainment"
+            "sports", "outdoor", "auto" -> "Sports"
+            "music", "relax" -> "Music"
+            "kids", "animation" -> "Kids"
+            "religious" -> "Devotional"
+            "documentary", "education", "science", "culture", "travel", "lifestyle", "cooking" -> "Infotainment"
+            else -> "Other"
+        }
     }
 }

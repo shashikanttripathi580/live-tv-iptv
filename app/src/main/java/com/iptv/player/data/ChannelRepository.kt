@@ -56,7 +56,7 @@ class ChannelRepository(private val context: Context) {
             for (ch in langOnlyChannels) {
                 if (seenUrls.add(ch.streamUrl)) {
                     val langs = urlToLanguages[ch.streamUrl]?.toSet() ?: emptySet()
-                    merged.add(ch.copy(languages = langs))
+                    merged.add(ch.copy(group = M3uParser.normalizeCategory(ch.group), languages = langs))
                 }
             }
 

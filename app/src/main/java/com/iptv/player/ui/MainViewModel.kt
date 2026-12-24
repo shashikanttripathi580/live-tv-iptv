@@ -50,6 +50,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     companion object {
+        private val CATEGORY_ORDER = listOf(
+            "Entertainment",
+            "Movies",
+            "News",
+            "Sports",
+            "Music",
+            "Kids",
+            "Devotional",
+            "Infotainment",
+            "Other"
+        )
+
         private val PRIORITY_LANGUAGES = listOf(
             "Hindi",
             "English",
@@ -79,7 +91,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
                 val channels = repository.loadChannels(forceRefresh)
-                val (languages, categories) = withContext(Dispatchers.Default) {
+                val languages = withContext(Dispatchers.Default) {
                     val langCounts = HashMap<String, Int>()
                     for (ch in channels) {
                         for (lang in ch.languages) {
@@ -91,15 +103,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         .filter { it.key !in PRIORITY_LANGUAGES }
                         .sortedByDescending { it.value }
                         .map { it.key }
-                    val orderedLanguages = listOf("All") + priorityPresent + remainingLangs
-
-                    val categoryCounts = channels.groupingBy { it.group }.eachCount()
-                        .entries
-                        .sortedByDescending { it.value }
-                        .map { it.key }
-                    val orderedCategories = listOf("All", "Favorites") + categoryCounts
-
-                    orderedLanguages to orderedCategories
+                    listOf("All") + priorityPresent + remainingLangs
                 }
 
                 _uiState.update { state ->
@@ -107,7 +111,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isLoading = false,
                         allChannels = channels,
                         languages = languages,
-                        categories = categories
+                        categories = computeCategories(channels, state.selectedLanguage)
                     )
                 }
                 applyFilters()
@@ -123,8 +127,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectLanguage(language: String) {
-        _uiState.update { it.copy(selectedLanguage = language) }
+        _uiState.update { state ->
+            val updatedCats = computeCategories(state.allChannels, language)
+            val validCategory = if (state.selectedCategory in updatedCats) state.selectedCategory else "All"
+            state.copy(
+                selectedLanguage = language,
+                categories = updatedCats,
+                selectedCategory = validCategory
+            )
+        }
         applyFilters()
+    }
+
+    private fun computeCategories(channels: List<Channel>, language: String): List<String> {
+        val present = HashSet<String>()
+        for (ch in channels) {
+            if (language == "All" || ch.languages.contains(language)) {
+                present.add(ch.group)
+            }
+        }
+        val ordered = CATEGORY_ORDER.filter { it in present }
+        val extras = (present - CATEGORY_ORDER.toSet()).sorted()
+        return listOf("All", "Favorites") + ordered + extras
     }
 
     fun selectCategory(category: String) {

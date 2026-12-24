@@ -1,6 +1,6 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2",
-  "apkUrl": "https://github.com/shashikanttripathi580/live-tv-iptv/releases/download/v1.2/app-release.apk",
-  "changelog": "OTT-style Home Screen redesign: compact Language selector pill in Top Bar, single sleek category pill strip, Continue Watching carousel, and 2-column Live TV card grid."
+  "versionCode": 4,
+  "versionName": "1.3",
+  "apkUrl": "https://github.com/shashikanttripathi580/live-tv-iptv/releases/download/v1.3/app-release.apk",
+  "changelog": "Cleaned up 30+ raw categories into 9 concise OTT genres (Entertainment, Movies, News, Sports, Music, Kids, Devotional, Infotainment, Other) filtered dynamically by selected language."
 }
