@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,11 +82,18 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.iptv.player.data.Channel
 import kotlinx.coroutines.delay
 
-private const val DEFAULT_USER_AGENT = "Mozilla/5.0 (Android) IPTVPlayer/1.1"
+private const val DEFAULT_USER_AGENT = "Mozilla/5.0 (Android) IPTVPlayer/1.4"
+
+private enum class VideoAspectMode(val label: String, val resizeMode: Int) {
+    FIT("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
+    ZOOM("Zoom", AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
+    FILL("Fill", AspectRatioFrameLayout.RESIZE_MODE_FILL)
+}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -111,6 +119,12 @@ fun PlayerScreen(
     var playerError by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
+    // Pro controls: Lock, Aspect Ratio, Sleep Timer
+    var isLocked by remember { mutableStateOf(false) }
+    var aspectMode by remember { mutableStateOf(VideoAspectMode.FIT) }
+    var sleepSecondsRemaining by remember { mutableIntStateOf(0) }
+    var showSleepDialog by remember { mutableStateOf(false) }
+
     // Auto-skip dead channels
     var autoSkipEnabled by remember { mutableStateOf(true) }
     var skipCountdown by remember { mutableIntStateOf(0) }
@@ -120,8 +134,8 @@ fun PlayerScreen(
     var selectedMaxHeight by remember { mutableStateOf<Int?>(null) }
     var showQualityDialog by remember { mutableStateOf(false) }
 
-    // Swipe gesture HUD state
-    var gestureHudText by remember { mutableStateOf<String?>(null) }
+    // Swipe gesture / status HUD state
+    var hudText by remember { mutableStateOf<String?>(null) }
     var brightnessLevel by remember {
         val current = activity?.window?.attributes?.screenBrightness ?: -1f
         mutableFloatStateOf(if (current in 0f..1f) current else 0.5f)
@@ -142,11 +156,17 @@ fun PlayerScreen(
         }
     }
 
+    val cycleAspectMode: () -> Unit = {
+        val values = VideoAspectMode.entries
+        aspectMode = values[(aspectMode.ordinal + 1) % values.size]
+        hudText = "Aspect: ${aspectMode.label}"
+    }
+
     BackHandler(enabled = !isInPipMode) {
-        if (isLandscape) {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        } else {
-            onBack()
+        when {
+            isLocked -> hudText = "Screen locked — tap unlock icon"
+            isLandscape -> activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> onBack()
         }
     }
 
@@ -177,11 +197,24 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-hide gesture HUD after 900ms
-    LaunchedEffect(gestureHudText) {
-        if (gestureHudText != null) {
-            delay(900)
-            gestureHudText = null
+    // Auto-hide HUD after 1s
+    LaunchedEffect(hudText) {
+        if (hudText != null) {
+            delay(1000)
+            hudText = null
+        }
+    }
+
+    // Sleep timer countdown
+    val timerActive = sleepSecondsRemaining > 0
+    LaunchedEffect(timerActive) {
+        while (sleepSecondsRemaining > 0) {
+            delay(1000)
+            sleepSecondsRemaining -= 1
+        }
+        if (timerActive && sleepSecondsRemaining == 0) {
+            exoPlayer.pause()
+            onBack()
         }
     }
 
@@ -273,6 +306,12 @@ fun PlayerScreen(
         exoPlayer.trackSelectionParameters = builder.build()
     }
 
+    fun formatSleepLabel(seconds: Int): String {
+        if (seconds <= 0) return "Sleep Timer"
+        val mins = (seconds + 59) / 60
+        return "${mins}m left"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -289,7 +328,7 @@ fun PlayerScreen(
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
             }).then(
-                if (isInPipMode) {
+                if (isInPipMode || isLocked) {
                     Modifier
                 } else {
                     Modifier.pointerInput(Unit) {
@@ -312,13 +351,13 @@ fun PlayerScreen(
                                         lp.screenBrightness = brightnessLevel
                                         win.attributes = lp
                                     }
-                                    gestureHudText = "Brightness ${(brightnessLevel * 100).toInt()}%"
+                                    hudText = "Brightness ${(brightnessLevel * 100).toInt()}%"
                                 } else {
                                     volumeFraction = (volumeFraction + delta).coerceIn(0f, 1f)
                                     val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                                     val targetVol = (volumeFraction * maxVol).toInt().coerceIn(0, maxVol)
                                     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                                    gestureHudText = "Volume ${(volumeFraction * 100).toInt()}%"
+                                    hudText = "Volume ${(volumeFraction * 100).toInt()}%"
                                 }
                             }
                         )
@@ -330,11 +369,12 @@ fun PlayerScreen(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         player = exoPlayer
-                        useController = !isInPipMode
+                        useController = !isInPipMode && !isLocked
+                        resizeMode = aspectMode.resizeMode
                         setShowNextButton(false)
                         setShowPreviousButton(false)
                         setFullscreenButtonClickListener {
-                            toggleOrientation()
+                            if (!isLocked) toggleOrientation()
                         }
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -343,7 +383,8 @@ fun PlayerScreen(
                     }
                 },
                 update = { playerView ->
-                    playerView.useController = !isInPipMode
+                    playerView.useController = !isInPipMode && !isLocked
+                    playerView.resizeMode = aspectMode.resizeMode
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -355,14 +396,14 @@ fun PlayerScreen(
                 )
             }
 
-            if (gestureHudText != null && !isInPipMode) {
+            if (hudText != null && !isInPipMode) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.72f),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.align(Alignment.Center)
                 ) {
                     Text(
-                        text = gestureHudText ?: "",
+                        text = hudText ?: "",
                         color = Color.White,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
@@ -371,7 +412,7 @@ fun PlayerScreen(
                 }
             }
 
-            if (playerError != null && !isInPipMode) {
+            if (playerError != null && !isInPipMode && !isLocked) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.84f),
                     modifier = Modifier.fillMaxSize()
@@ -422,79 +463,166 @@ fun PlayerScreen(
             }
 
             if (!isInPipMode) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.TopCenter)
-                        .then(
-                            if (isLandscape) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier
-                        )
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
+                if (isLocked) {
+                    // Only show compact Unlock button when screen is locked
+                    Surface(
                         onClick = {
-                            if (isLandscape) {
-                                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                            } else {
-                                onBack()
-                            }
+                            isLocked = false
+                            hudText = "Screen Unlocked"
                         },
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color.Black.copy(alpha = 0.65f),
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.45f))
+                            .align(Alignment.TopStart)
+                            .then(
+                                if (isLandscape) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier
+                            )
+                            .padding(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.LockOpen,
+                                contentDescription = "Unlock Screen",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Unlock",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
-
+                } else {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .then(
+                                if (isLandscape) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier
+                            )
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
-                            onClick = { showQualityDialog = true },
+                            onClick = {
+                                if (isLandscape) {
+                                    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                } else {
+                                    onBack()
+                                }
+                            },
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.45f))
                         ) {
                             Icon(
-                                imageVector = AppIcons.Tune,
-                                contentDescription = "Quality",
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
                                 tint = Color.White
                             )
                         }
 
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             IconButton(
-                                onClick = onEnterPip,
+                                onClick = {
+                                    isLocked = true
+                                    hudText = "Screen Locked"
+                                },
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.45f))
                             ) {
                                 Icon(
-                                    imageVector = AppIcons.PictureInPicture,
-                                    contentDescription = "Picture in Picture",
+                                    imageVector = AppIcons.Lock,
+                                    contentDescription = "Lock Screen",
                                     tint = Color.White
                                 )
                             }
-                        }
 
-                        IconButton(
-                            onClick = toggleOrientation,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.45f))
-                        ) {
-                            Icon(
-                                imageVector = if (isLandscape) AppIcons.FullscreenExit else AppIcons.Fullscreen,
-                                contentDescription = if (isLandscape) "Portrait" else "Landscape",
-                                tint = Color.White
-                            )
+                            IconButton(
+                                onClick = cycleAspectMode,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.AspectRatio,
+                                    contentDescription = "Aspect Ratio",
+                                    tint = if (aspectMode != VideoAspectMode.FIT) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        Color.White
+                                    }
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { showSleepDialog = true },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Timer,
+                                    contentDescription = "Sleep Timer",
+                                    tint = if (sleepSecondsRemaining > 0) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        Color.White
+                                    }
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { showQualityDialog = true },
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Tune,
+                                    contentDescription = "Quality",
+                                    tint = Color.White
+                                )
+                            }
+
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                IconButton(
+                                    onClick = onEnterPip,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.45f))
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.PictureInPicture,
+                                        contentDescription = "Picture in Picture",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = toggleOrientation,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                            ) {
+                                Icon(
+                                    imageVector = if (isLandscape) AppIcons.FullscreenExit else AppIcons.Fullscreen,
+                                    contentDescription = if (isLandscape) "Portrait" else "Landscape",
+                                    tint = Color.White
+                                )
+                            }
                         }
                     }
                 }
@@ -550,24 +678,39 @@ fun PlayerScreen(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .padding(bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        LazyRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            FilterChip(
-                                selected = autoSkipEnabled,
-                                onClick = { autoSkipEnabled = !autoSkipEnabled },
-                                label = { Text(if (autoSkipEnabled) "Auto-Skip: ON" else "Auto-Skip: OFF") }
-                            )
-                            FilterChip(
-                                selected = selectedMaxHeight != null,
-                                onClick = { showQualityDialog = true },
-                                label = { Text(selectedMaxHeight?.let { "Quality: ${it}p" } ?: "Quality: Auto") }
-                            )
+                            item {
+                                FilterChip(
+                                    selected = autoSkipEnabled,
+                                    onClick = { autoSkipEnabled = !autoSkipEnabled },
+                                    label = { Text(if (autoSkipEnabled) "Auto-Skip: ON" else "Auto-Skip: OFF") }
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = selectedMaxHeight != null,
+                                    onClick = { showQualityDialog = true },
+                                    label = { Text(selectedMaxHeight?.let { "Quality: ${it}p" } ?: "Quality: Auto") }
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = aspectMode != VideoAspectMode.FIT,
+                                    onClick = cycleAspectMode,
+                                    label = { Text("Aspect: ${aspectMode.label}") }
+                                )
+                            }
+                            item {
+                                FilterChip(
+                                    selected = sleepSecondsRemaining > 0,
+                                    onClick = { showSleepDialog = true },
+                                    label = { Text(formatSleepLabel(sleepSecondsRemaining)) }
+                                )
+                            }
                         }
                     }
                 }
@@ -675,6 +818,50 @@ fun PlayerScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showQualityDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+    if (showSleepDialog) {
+        val sleepOptions = listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 60 to "60 minutes")
+        AlertDialog(
+            onDismissRequest = { showSleepDialog = false },
+            title = { Text("Sleep Timer", fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    sleepOptions.forEach { (mins, label) ->
+                        val selected = if (mins == 0) sleepSecondsRemaining == 0 else {
+                            sleepSecondsRemaining in ((mins - 1) * 60 + 1)..(mins * 60)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    sleepSecondsRemaining = mins * 60
+                                    hudText = if (mins == 0) "Sleep Timer Off" else "Sleep Timer: ${mins}m"
+                                    showSleepDialog = false
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    sleepSecondsRemaining = mins * 60
+                                    hudText = if (mins == 0) "Sleep Timer Off" else "Sleep Timer: ${mins}m"
+                                    showSleepDialog = false
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSleepDialog = false }) {
                     Text("Close")
                 }
             }
